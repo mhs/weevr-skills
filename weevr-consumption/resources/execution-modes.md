@@ -26,7 +26,7 @@ result = ctx.run("daily_load.loom", mode="execute")
 2. Validates schema and dependencies.
 3. Reads source data from lakehouse tables, files, or external connections.
 4. Applies all transforms in dependency order (threads within weaves, weaves within looms).
-5. Writes output to target tables (insert, merge, overwrite, append).
+5. Writes output to target tables (overwrite, append, or merge).
 6. Records metrics: row counts, timing per thread, lineage.
 
 **When to use:**

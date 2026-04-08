@@ -144,62 +144,67 @@ defaults:
 
 connections:
   bronze_lh:
+    type: onelake
     workspace: "${param.bronze_workspace_id}"
     lakehouse: "${param.bronze_lakehouse_id}"
   silver_lh:
+    type: onelake
     workspace: "${param.silver_workspace_id}"
     lakehouse: "${param.silver_lakehouse_id}"
 
 lookups:
   currency_rates:
-    type: delta
-    connection: bronze_lh
-    table: currency_exchange_rates
-    schema: ref
-    materialize: broadcast
+    source:
+      type: delta
+      connection: bronze_lh
+      table: currency_exchange_rates
+      schema: ref
+    materialize: true
+    strategy: broadcast
 
-parameters:
+params:
   bronze_workspace_id:
+    type: string
     description: "Workspace GUID for Bronze lakehouse"
   bronze_lakehouse_id:
+    type: string
     description: "Lakehouse GUID for Bronze lakehouse"
   silver_workspace_id:
+    type: string
     description: "Workspace GUID for Silver lakehouse"
   silver_lakehouse_id:
+    type: string
     description: "Lakehouse GUID for Silver lakehouse"
 
 threads:
-  load_dim_customer:
-    path: threads/load_dim_customer.thread
-    dependencies: []
+  - name: load_dim_customer
+    ref: threads/load_dim_customer.thread
 
-  load_dim_product:
-    path: threads/load_dim_product.thread
-    dependencies: []
+  - name: load_dim_product
+    ref: threads/load_dim_product.thread
 
-  load_dim_store:
-    path: threads/load_dim_store.thread
-    dependencies: []
+  - name: load_dim_store
+    ref: threads/load_dim_store.thread
 
-  load_fact_sales:
-    path: threads/load_fact_sales.thread
+  - name: load_fact_sales
+    ref: threads/load_fact_sales.thread
     dependencies:
       - load_dim_customer
       - load_dim_product
       - load_dim_store
 
-hooks:
-  pre_steps:
-    - log_message:
-        message: "Starting sales star schema weave — run ${run.id}"
-  post_steps:
-    - quality_gate:
-        thread: load_fact_sales
-        assertion: row_count
-        min: 1
-        severity: error
-    - log_message:
-        message: "Sales star schema weave complete — run ${run.id}"
+pre_steps:
+  - type: log_message
+    message: "Starting sales star schema weave — run ${run.id}"
+post_steps:
+  - type: quality_gate
+    name: check_fact_sales
+    check: row_count
+    target: fact_sales
+    min_count: 1
+    on_failure: abort
+  - type: log_message
+    message: "Sales star schema weave complete — run ${run.id}"
 ```
 
 ### Example 3 — Loom: Deployment Unit with Cascading Defaults
@@ -231,43 +236,49 @@ defaults:
   failure:
     on_failure: skip_downstream
 
-parameters:
+params:
   environment:
+    type: string
     description: "Deployment environment (dev, test, prod)"
     default: "dev"
   bronze_workspace_id:
+    type: string
     description: "Workspace GUID for Bronze lakehouse"
   bronze_lakehouse_id:
+    type: string
     description: "Lakehouse GUID for Bronze lakehouse"
   silver_workspace_id:
+    type: string
     description: "Workspace GUID for Silver lakehouse"
   silver_lakehouse_id:
+    type: string
     description: "Lakehouse GUID for Silver lakehouse"
   gold_workspace_id:
+    type: string
     description: "Workspace GUID for Gold lakehouse"
   gold_lakehouse_id:
+    type: string
     description: "Lakehouse GUID for Gold lakehouse"
 
 connections:
   bronze_lh:
+    type: onelake
     workspace: "${param.bronze_workspace_id}"
     lakehouse: "${param.bronze_lakehouse_id}"
   silver_lh:
+    type: onelake
     workspace: "${param.silver_workspace_id}"
     lakehouse: "${param.silver_lakehouse_id}"
   gold_lh:
+    type: onelake
     workspace: "${param.gold_workspace_id}"
     lakehouse: "${param.gold_lakehouse_id}"
 
 weaves:
-  sales_star_schema:
-    path: weaves/sales_star_schema.weave
-  inventory_pipeline:
-    path: weaves/inventory_pipeline.weave
-    dependencies:
-      - sales_star_schema
-  finance_reporting:
-    path: weaves/finance_reporting.weave
-    dependencies:
-      - sales_star_schema
+  - name: sales_star_schema
+    ref: weaves/sales_star_schema.weave
+  - name: inventory_pipeline
+    ref: weaves/inventory_pipeline.weave
+  - name: finance_reporting
+    ref: weaves/finance_reporting.weave
 ```

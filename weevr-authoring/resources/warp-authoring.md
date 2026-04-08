@@ -19,15 +19,11 @@ Every warp file must declare `config_version: "1.0"`.
 
 ```yaml
 config_version: "1.0"
-name: <table_name>
 
 columns:
   - name: <column_name>
     type: <spark_sql_type>
     nullable: true|false
-    key: primary|business  # optional
-
-enforcement: enforce|warn|off
 ```
 
 ---
@@ -43,14 +39,6 @@ An ordered list of column definitions. Each column declares the expected schema.
 | `name` | string | — | Column name. Required. |
 | `type` | string | — | Spark SQL data type (e.g., `string`, `int`, `long`, `double`, `decimal(18,2)`, `boolean`, `date`, `timestamp`). Required. |
 | `nullable` | boolean | `true` | Whether the column allows null values. |
-| `key` | string | — | Key type: `primary` or `business`. Optional. |
-
-### Key Types
-
-| Key | Description |
-|-----|-------------|
-| `primary` | Primary/surrogate key — uniquely identifies rows, typically not null. |
-| `business` | Natural business key — the real-world identifier for the entity. |
 
 ### Supported Data Types
 
@@ -67,39 +55,21 @@ Standard Spark SQL types are supported:
 
 ---
 
-## enforcement
-
-Controls how the warp is applied during thread execution.
-
-| Mode | Behavior |
-|------|----------|
-| `enforce` | Thread fails if output schema does not match the warp. Missing columns, extra columns, type mismatches, and nullability violations all cause errors. |
-| `warn` | Schema mismatches are logged as warnings but the thread continues. |
-| `off` | Warp is ignored during execution (documentation only). |
-
-```yaml
-enforcement: enforce
-```
-
----
-
 ## Examples
 
 ### Dimension Table Warp
 
 ```yaml
 config_version: "1.0"
-name: dim_customer
+description: Dimension table for customer data
 
 columns:
   - name: sk_customer
     type: string
     nullable: false
-    key: primary
   - name: customer_id
     type: string
     nullable: false
-    key: business
   - name: first_name
     type: string
     nullable: true
@@ -158,20 +128,21 @@ columns:
     type: string
     nullable: false
 
-enforcement: enforce
+keys:
+  business: [customer_id]
+  surrogate: sk_customer
 ```
 
 ### Fact Table Warp
 
 ```yaml
 config_version: "1.0"
-name: fact_orders
+description: Fact table for orders
 
 columns:
   - name: order_id
     type: string
     nullable: false
-    key: business
   - name: order_date
     type: date
     nullable: false
@@ -224,20 +195,20 @@ columns:
     type: string
     nullable: false
 
-enforcement: enforce
+keys:
+  business: [order_id]
 ```
 
 ### Reference Table Warp (Warn Mode)
 
 ```yaml
 config_version: "1.0"
-name: ref_currency_rates
+description: Reference table for currency exchange rates
 
 columns:
   - name: currency_code
     type: string
     nullable: false
-    key: business
   - name: currency_name
     type: string
     nullable: true
@@ -251,14 +222,15 @@ columns:
     type: string
     nullable: true
 
-enforcement: warn
+keys:
+  business: [currency_code]
 ```
 
 ### Staging Table Warp (Enforcement Off)
 
 ```yaml
 config_version: "1.0"
-name: stg_raw_orders
+description: Staging table for raw orders
 
 columns:
   - name: order_id
@@ -276,8 +248,6 @@ columns:
   - name: status
     type: string
     nullable: true
-
-enforcement: off
 ```
 
 ---
@@ -304,20 +274,20 @@ This introspects an existing Delta table and generates a warp file matching its 
 
 ### Validate a Target Against a Warp
 
-Schema validation happens automatically when a thread references a warp. The warp is matched to a thread's target and validated during execution based on the `enforcement` mode.
+Schema validation happens automatically when a thread references a warp. The warp is matched to a thread's target and validated during execution based on the `warp_enforcement` setting on the thread's target.
 
 ---
 
 ## Using Warps with Threads
 
-Warps are associated with threads through naming convention or explicit reference. When a thread's target matches a warp's `name`, the engine validates the output schema.
+Warps are associated with threads through naming convention or explicit reference. When a thread's target references a warp, the engine validates the output schema.
 
 ### In quality gate hooks (weave/loom)
 
 ```yaml
 pre_steps:
   - type: quality_gate
-    check: schema_match
+    check: table_exists
     source: raw_orders
     warp: warps/raw_orders.warp
     on_failure: warn
@@ -329,9 +299,9 @@ pre_steps:
 
 Use warps to create target tables before the first pipeline run, ensuring the schema is correct from the start:
 
-1. Define the warp with all columns and enforcement set to `enforce`.
+1. Define the warp with all columns.
 2. Run `weevr schema --init` to create empty Delta tables from warp definitions.
-3. Run the pipeline — threads write into pre-created tables with guaranteed schema consistency.
+3. Run the pipeline — threads write into pre-created tables with guaranteed schema consistency. Set `warp_enforcement` on the thread's target to control validation behavior.
 
 This prevents schema drift caused by Spark's type inference and ensures all consumers (Power BI, SQL endpoints, etc.) see a stable schema from day one.
 
@@ -340,9 +310,9 @@ This prevents schema drift caused by Spark's type inference and ensures all cons
 ## Best Practices
 
 - **Always define warps for curated/gold layer tables.** These are consumed by downstream tools (Power BI, SQL analytics) that are sensitive to schema changes.
-- **Use `enforce` for production targets.** Catch schema drift early.
-- **Use `warn` for development/staging.** Flexibility during development without silent failures.
-- **Use `off` for raw/bronze tables.** Schema may legitimately vary across loads.
+- **Use `warp_enforcement: enforce` on thread targets for production.** Catch schema drift early.
+- **Use `warp_enforcement: warn` for development/staging.** Flexibility during development without silent failures.
+- **Use `warp_enforcement: off` for raw/bronze tables.** Schema may legitimately vary across loads.
 - **Include audit columns in warps.** If your audit template adds `_loaded_at`, `_run_id`, etc., include them in the warp.
 - **Regenerate warps after intentional schema changes.** Use `weevr schema --from` to update the warp after modifying the pipeline.
-- **Mark business keys and primary keys.** This documents intent and can be used by downstream tools for relationship inference.
+- **Declare keys in the top-level `keys:` block.** Use `business` for natural keys and `surrogate` for surrogate keys. This documents intent and can be used by downstream tools for relationship inference.

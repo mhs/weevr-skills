@@ -51,6 +51,27 @@ target:
   connection: silver_lh
   table: dim_product
   schema: curated
+  dimension:
+    business_key: [product_id]
+    surrogate_key:
+      name: sk_product
+      algorithm: sha256
+      columns: [product_id]
+    track_history: true
+    change_detection:
+      overwrite_group:
+        columns: [product_name, brand, weight_kg, is_active]
+        on_change: overwrite
+      versioned_group:
+        columns: [category, sub_category, full_category, unit_cost, list_price]
+        on_change: version
+    system_members:
+      - sk: -1
+        code: "Unknown"
+        label: "Unknown"
+      - sk: -2
+        code: "Not Applicable"
+        label: "Not Applicable"
 
 keys:
   business_key: [product_id]
@@ -68,26 +89,6 @@ write:
   soft_delete_column: _is_deleted
   soft_delete_value: true
   soft_delete_active_value: false
-
-dimension:
-  business_key: [product_id]
-  surrogate_key:
-    name: sk_product
-    algorithm: sha256
-    columns: [product_id]
-  track_history: true
-  change_detection:
-    type2_attrs:
-      columns: [category, sub_category, full_category, unit_cost, list_price]
-      on_change: version
-    type1_attrs:
-      columns: [product_name, brand, weight_kg, is_active]
-      on_change: overwrite
-  system_members:
-    - sk: "-1"
-      label: "Unknown"
-    - sk: "-2"
-      label: "Not Applicable"
 
 assertions:
   - type: column_not_null
@@ -136,18 +137,18 @@ steps:
       include: [carrier_name, service_level]
 
   - resolve:
-      source: dim_customer
-      on:
+      lookup: dim_customer
+      match:
         customer_id: customer_id
-      select: [sk_customer]
-      sentinel: -1
+      include: [sk_customer]
+      on_unknown: -1
 
   - resolve:
-      source: dim_warehouse
-      on:
+      lookup: dim_warehouse
+      match:
         warehouse_id: warehouse_id
-      select: [sk_warehouse]
-      sentinel: -1
+      include: [sk_warehouse]
+      on_unknown: -1
       effective:
         current: _is_current
 
@@ -175,6 +176,11 @@ target:
   table: fact_shipments
   schema: curated
   partition_by: [ship_year, ship_month]
+  fact:
+    foreign_keys: [sk_customer, sk_warehouse, sk_date]
+    sentinel_values:
+      invalid: -4
+      missing: -1
 
 keys:
   business_key: [shipment_id]
@@ -194,12 +200,6 @@ load:
   mode: incremental_watermark
   watermark_column: modified_at
   watermark_type: timestamp
-
-fact:
-  foreign_keys: [sk_customer, sk_warehouse, sk_date]
-  sentinel_values:
-    invalid: -4
-    missing: -1
 
 assertions:
   - type: row_count
@@ -533,19 +533,19 @@ steps:
         rate_date: "to_date(transaction_date)"
 
   - resolve:
-      source: store_regions
-      on:
+      lookup: store_regions
+      match:
         store_id: store_id
-      select: [region_name, district_name, territory_code]
-      sentinel: "UNKNOWN"
+      include: [region_name, district_name, territory_code]
+      on_unknown: "UNKNOWN"
 
   - resolve:
-      source: currency_rates
-      on:
+      lookup: currency_rates
+      match:
         currency_code: transaction_currency
         rate_date: rate_date
-      select: [exchange_rate_usd]
-      sentinel: 1.0
+      include: [exchange_rate_usd]
+      on_unknown: 1.0
 
   - derive:
       columns:
@@ -627,7 +627,7 @@ pre_steps:
   - type: quality_gate
     check: row_count
     target: raw.orders
-    min: 1
+    min_count: 1
     on_failure: abort
 
   # Capture the current max watermark for logging
@@ -663,7 +663,7 @@ post_steps:
 
   # Custom expression check — verify referential integrity
   - type: quality_gate
-    check: custom_sql
+    check: expression
     sql: >
       SELECT CASE
         WHEN count(*) = 0 THEN true
@@ -678,7 +678,7 @@ post_steps:
   - type: quality_gate
     check: row_count
     target: curated.fact_orders
-    min: 1
+    min_count: 1
     on_failure: abort
 
   # Log completion
@@ -957,25 +957,26 @@ target:
   connection: silver_lh
   table: dim_date
   schema: curated
+  dimension:
+    business_key: [calendar_date]
+    surrogate_key:
+      name: sk_date
+      algorithm: sha256
+      columns: [calendar_date]
+    track_history: false
+    system_members:
+      - sk: -1
+        code: "Unknown"
+        label: "Unknown"
+      - sk: -2
+        code: "Not Applicable"
+        label: "Not Applicable"
 
 keys:
   business_key: [calendar_date]
 
 write:
   mode: overwrite
-
-dimension:
-  business_key: [calendar_date]
-  surrogate_key:
-    name: sk_date
-    algorithm: sha256
-    columns: [calendar_date]
-  track_history: false
-  system_members:
-    - sk: "-1"
-      label: "Unknown"
-    - sk: "-2"
-      label: "Not Applicable"
 
 assertions:
   - type: row_count

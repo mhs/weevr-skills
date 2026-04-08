@@ -195,15 +195,13 @@ Remove duplicate rows.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `keys` | list | Yes | — | Columns to deduplicate on. |
-| `order_by` | string | No | — | Order expression to determine which row to keep. |
-| `keep` | string | No | `first` | Which row to keep: `first` or `last`. |
+| `order_by` | string | No | — | Order expression to determine which row to keep (first row after ordering is kept). |
 
 ```yaml
 # Keep most recent per customer
 - dedup:
     keys: [customer_id]
     order_by: "updated_at DESC"
-    keep: first
 
 # Simple dedup — keep any one row per key
 - dedup:
@@ -219,14 +217,13 @@ Order rows.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `columns` | list | Yes | — | Column names, optionally suffixed with `DESC`. |
-| `nulls` | string | No | — | Null ordering: `first` or `last`. |
+| `ascending` | boolean | No | `true` | Default sort direction for columns without explicit `DESC`/`ASC`. |
 
 ```yaml
 - sort:
     columns:
       - order_date DESC
       - customer_id
-    nulls: last
 ```
 
 ```yaml
@@ -238,24 +235,24 @@ Order rows.
 
 ## 10. union
 
-Combine rows from another source.
+Combine rows from one or more sources.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `source` | string | Yes | — | Name of the source or CTE to union with. |
+| `sources` | list | Yes | — | Names of the sources or CTEs to union with. |
 | `mode` | string | No | `by_name` | Union mode: `by_name` (match columns by name) or `by_position` (match by ordinal). |
 | `allow_missing` | boolean | No | `false` | If `true`, fill missing columns with nulls in `by_name` mode. |
 
 ```yaml
 # Union by column name
 - union:
-    source: archived_orders
+    sources: [archived_orders]
     mode: by_name
     allow_missing: true
 
 # Union by position
 - union:
-    source: legacy_data
+    sources: [legacy_data]
     mode: by_position
 ```
 
@@ -286,52 +283,48 @@ Group and aggregate rows.
 
 ## 12. window
 
-Apply a window function to create a new column.
+Apply window functions to create new columns. Each step defines a single window specification shared across all functions. Multiple window specs require multiple window steps.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `column` | string | Yes | — | Output column name. |
-| `expr` | string | Yes | — | Window function expression. |
-| `partition_by` | list | No | — | Partition columns. |
-| `order_by` | string/list | No | — | Order expression(s). |
-| `frame` | string | No | — | Window frame specification. |
+| `functions` | object | Yes | — | Map of output column name → window function expression. |
+| `partition_by` | list | Yes | — | Partition columns. |
+| `order_by` | list | No | — | Order expression(s). |
+| `frame` | object | No | — | Window frame specification (`type`, `start`, `end`). |
 
 ```yaml
 # Row number
 - window:
-    column: row_num
-    expr: "row_number()"
+    functions:
+      row_num: "row_number()"
     partition_by: [customer_id]
-    order_by: "order_date DESC"
+    order_by: ["order_date DESC"]
 
 # Running total
 - window:
-    column: running_total
-    expr: "sum(order_total)"
+    functions:
+      running_total: "sum(order_total)"
     partition_by: [customer_id]
-    order_by: "order_date"
-    frame: "ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW"
+    order_by: ["order_date"]
+    frame:
+      type: rows
+      start: -2147483648  # unbounded preceding
+      end: 0              # current row
 
 # Lag / Lead
 - window:
-    column: prev_order_date
-    expr: "lag(order_date, 1)"
+    functions:
+      prev_order_date: "lag(order_date, 1)"
     partition_by: [customer_id]
-    order_by: "order_date"
+    order_by: ["order_date"]
 
-# Rank
+# Multiple functions in one window spec
 - window:
-    column: revenue_rank
-    expr: "dense_rank()"
+    functions:
+      revenue_rank: "dense_rank()"
+      pct_rank: "percent_rank()"
     partition_by: [region]
-    order_by: "total_revenue DESC"
-
-# Percent rank
-- window:
-    column: pct_rank
-    expr: "percent_rank()"
-    partition_by: [product_category]
-    order_by: "total_sales"
+    order_by: ["total_revenue DESC"]
 ```
 
 ---
@@ -363,16 +356,14 @@ Rotate columns into rows (reverse of pivot).
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `id_columns` | list | Yes | Columns to keep as identifiers. |
-| `value_columns` | list | Yes | Columns to unpivot into rows. |
-| `variable_column` | string | Yes | Output column name for the original column names. |
+| `columns` | list | Yes | Columns to unpivot into rows. |
+| `name_column` | string | Yes | Output column name for the original column names. |
 | `value_column` | string | Yes | Output column name for the values. |
 
 ```yaml
 - unpivot:
-    id_columns: [customer_id, order_year]
-    value_columns: [Electronics, Clothing, Food]
-    variable_column: product_category
+    columns: [Electronics, Clothing, Food]
+    name_column: product_category
     value_column: total_spent
 ```
 
@@ -511,13 +502,13 @@ Replace values in a column using a lookup dictionary.
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `column` | string | Yes | — | Column to map values in. |
-| `mapping` | object | Yes | — | Dictionary of original value → replacement value. |
+| `values` | object | Yes | — | Dictionary of original value → replacement value. |
 | `default` | any | No | — | Value for entries not found in the mapping. If omitted, unmapped values pass through unchanged. |
 
 ```yaml
 - map:
     column: status
-    mapping:
+    values:
       "A": "Active"
       "I": "Inactive"
       "P": "Pending"
@@ -528,7 +519,7 @@ Replace values in a column using a lookup dictionary.
 ```yaml
 - map:
     column: country_code
-    mapping:
+    values:
       "US": "United States"
       "GB": "United Kingdom"
       "DE": "Germany"
@@ -539,47 +530,71 @@ Replace values in a column using a lookup dictionary.
 
 ## 20. format
 
-Apply formatting to a column value.
+Apply formatting to column values. Each entry in the `columns` map is a FormatSpec.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `column` | string | Yes | Column to format. |
-| `pattern` | string | Conditional | Format pattern (e.g., date format). |
-| `format` | string | Conditional | Alternative to `pattern`. |
-| `locale` | string | No | Locale for formatting. |
+| `columns` | object | Yes | Map of target column name → FormatSpec. |
+
+### FormatSpec
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `source` | string | No | Source column name (defaults to the target column name). |
+| `pattern` | string | Conditional | Generic format pattern. Exactly one of `pattern`, `number`, or `date` must be set. |
+| `number` | string | Conditional | Number format string (e.g., `"#,##0.00"`). |
+| `date` | string | Conditional | Date format string (e.g., `"yyyy-MM-dd"`). |
+| `on_short` | string | No | Behavior when input is shorter than pattern: `null` or `partial`. Default: `null`. |
+| `strict_types` | boolean | No | Enforce strict type checking. Default: `false`. |
 
 ```yaml
 # Date formatting
 - format:
-    column: order_date
-    pattern: "yyyy-MM-dd"
+    columns:
+      order_date:
+        date: "yyyy-MM-dd"
 
 # Number formatting
 - format:
-    column: revenue
-    format: "#,##0.00"
+    columns:
+      revenue:
+        number: "#,##0.00"
 
-# Date with locale
+# Multiple columns with different formats
 - format:
-    column: display_date
-    pattern: "dd MMMM yyyy"
-    locale: "en_US"
+    columns:
+      display_date:
+        date: "dd MMMM yyyy"
+      revenue:
+        number: "#,##0.00"
+      order_date_str:
+        source: order_date
+        pattern: "yyyy-MM-dd"
 ```
 
 ---
 
 ## 21. resolve
 
-Foreign key resolution — look up columns from a related source, with support for SCD Type 2 effective date narrowing and sentinel values for unmatched rows.
+Foreign key resolution — look up a surrogate key from a dimension, with support for SCD Type 2 effective date narrowing and sentinel values for unmatched/invalid rows.
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `source` | string | Yes | — | Lookup source, CTE, or weave-level lookup name. |
-| `on` | object | Yes | — | Map of source column → lookup column for join matching. |
-| `select` | list | No | — | Columns to bring from the lookup (simple list form). |
-| `include` | list/object | No | — | Columns to bring, with optional renaming (object form: `{lookup_col: output_col}`). |
-| `sentinel` | any | No | — | Value to use when no match is found. |
+| `name` | string | Conditional | — | Output surrogate key column name (required in single mode). |
+| `lookup` | string | Conditional | — | Lookup source name (weave-level lookup, CTE, or source). |
+| `match` | object | Conditional | — | Map of source column → lookup column for join matching. |
+| `pk` | string | Conditional | — | Surrogate key column to retrieve from the lookup. |
+| `on_invalid` | integer | No | `-4` | Sentinel value for keys that fail lookup validation. |
+| `on_unknown` | integer | No | `-1` | Sentinel value for null source keys. |
+| `on_duplicate` | string | No | `warn` | Behavior on duplicate keys: `error`, `warn`, `first`. |
+| `on_failure` | string | No | `abort` | Failure behavior: `abort` or `warn`. |
+| `normalize` | string | No | — | Key normalization: `trim_lower`, `trim_upper`, `trim`, `none`. |
+| `drop_source_columns` | boolean | No | `false` | Drop the source join columns after resolution. |
+| `include` | list/object | No | — | Additional columns to bring from the lookup (list or rename map). |
+| `include_prefix` | string | No | — | Prefix for included columns. |
 | `effective` | object | No | — | SCD Type 2 narrowing configuration. |
+| `where` | string | No | — | Filter applied to the lookup before matching. |
+| `batch` | list | No | — | List of per-FK specs for multi-FK batch resolution. |
 
 ### effective (SCD2 Narrowing)
 
@@ -593,19 +608,23 @@ Foreign key resolution — look up columns from a related source, with support f
 ```yaml
 # Simple lookup
 - resolve:
-    source: dim_customer
-    on:
+    name: sk_customer
+    lookup: dim_customer
+    match:
       customer_id: customer_id
-    select: [sk_customer, customer_name]
-    sentinel: -1
+    pk: sk_customer
+    on_invalid: -4
+    on_unknown: -1
 
 # With SCD2 effective date narrowing
 - resolve:
-    source: dim_product
-    on:
+    name: sk_product
+    lookup: dim_product
+    match:
       product_id: product_id
-    select: [sk_product]
-    sentinel: -1
+    pk: sk_product
+    on_invalid: -4
+    on_unknown: -1
     effective:
       date_column: order_date
       from: _valid_from
@@ -613,24 +632,29 @@ Foreign key resolution — look up columns from a related source, with support f
 
 # With SCD2 current flag
 - resolve:
-    source: dim_store
-    on:
+    name: sk_store
+    lookup: dim_store
+    match:
       store_id: store_id
-    select: [sk_store, store_name, region]
-    sentinel: -1
+    pk: sk_store
+    include: [store_name, region]
+    on_invalid: -4
+    on_unknown: -1
     effective:
       current: _is_current
 
 # With include and renaming
 - resolve:
-    source: dim_customer
-    on:
+    name: sk_customer
+    lookup: dim_customer
+    match:
       customer_id: customer_id
+    pk: sk_customer
     include:
-      sk_customer: sk_customer
       customer_name: cust_name
       segment: customer_segment
-    sentinel: -1
+    on_invalid: -4
+    on_unknown: -1
 ```
 
 ---
@@ -750,11 +774,13 @@ steps:
 
   # 6. Resolve foreign keys
   - resolve:
-      source: dim_customer
-      on:
+      name: sk_customer
+      lookup: dim_customer
+      match:
         customer_id: customer_id
-      select: [sk_customer]
-      sentinel: -1
+      pk: sk_customer
+      on_invalid: -4
+      on_unknown: -1
 
   # 7. Handle nulls
   - fill_null:

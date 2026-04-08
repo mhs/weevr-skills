@@ -15,9 +15,8 @@ name: <thread_name>
 sources:    # One or more data sources
 with:       # Sub-pipelines (CTE-like)
 steps:      # Ordered transformation steps
-target:     # Where to write
+target:     # Where to write (includes dimension/fact config)
 keys:       # Business key and change detection
-mapping:    # Column-level transformations at write time
 write:      # Write mode and merge behavior
 load:       # Load strategy (full, incremental, CDC)
 execution:  # Logging and tracing
@@ -25,8 +24,6 @@ naming:     # Column/table naming conventions
 assertions: # Data quality checks
 exports:    # Secondary outputs
 failure:    # Failure handling
-dimension:  # Dimension-specific configuration
-fact:       # Fact-specific configuration
 audit_templates:  # Audit column templates
 ```
 
@@ -251,15 +248,21 @@ target:
 
 ## keys
 
-Defines business keys and change detection for the target.
+Defines business keys, surrogate key, and change detection for the target.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `business_key` | list | Columns forming the natural business key. |
+| `surrogate_key` | object | Surrogate key generation configuration. |
+| `surrogate_key.name` | string | Output column name for the surrogate key. Required. |
+| `surrogate_key.algorithm` | string | Hash algorithm (e.g., `sha256`). |
+| `surrogate_key.output` | string | Output format for the generated key. |
 | `change_detection` | object | Hash-based change detection configuration. |
 | `change_detection.name` | string | Output column name for the hash. |
 | `change_detection.columns` | list | Columns included in the hash. |
 | `change_detection.algorithm` | string | Hash algorithm (default: `sha256`). |
+
+> **Note:** `keys.surrogate_key` does NOT have a `columns` property. The `columns` property exists on `target.dimension.surrogate_key` (a `DimensionSurrogateKeyConfig`), which uses it to compute the surrogate key from specific columns. The top-level `keys.surrogate_key` (`SurrogateKeyConfig`) only has `name`, `algorithm`, and `output`.
 
 ```yaml
 keys:
@@ -272,32 +275,9 @@ keys:
 
 ---
 
-## mapping
+## Column Mapping
 
-Column-level transformations applied during the write phase. Use this to remap, cast, set defaults, or drop columns at write time without adding extra steps.
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `expr` | string | Spark SQL expression for the column value. |
-| `type` | string | Target data type to cast to. |
-| `default` | any | Default value when the column is null. |
-| `drop` | boolean | If `true`, drop this column from the output. |
-
-```yaml
-mapping:
-  customer_id:
-    type: "string"
-  order_total:
-    expr: "ROUND(order_total, 2)"
-    type: "decimal(18,2)"
-  _internal_flag:
-    drop: true
-  region:
-    default: "UNKNOWN"
-  load_timestamp:
-    expr: "current_timestamp()"
-    type: "timestamp"
-```
+> **Note:** There is no top-level `mapping:` field on a thread. Column mapping is handled via the `rename` step (to rename columns during transformation) and `column_sets` (to define reusable column groupings). See the [Step Types Reference](step-types-reference.md) for details on the `rename` step.
 
 ---
 
@@ -467,7 +447,7 @@ Controls logging and tracing for the thread.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `log_level` | string | `standard` | `minimal`, `standard`, `verbose`, `debug`. |
-| `trace` | boolean | `false` | Enable detailed execution tracing. |
+| `trace` | boolean | `true` | Enable detailed execution tracing. |
 
 ```yaml
 execution:
@@ -487,12 +467,12 @@ Controls column and table naming conventions applied to the output.
 | `tables` | string | Table naming convention. |
 | `exclude` | list | Patterns to exclude from renaming. |
 | `on_collision` | string | Action on name collision: `suffix` or `error`. |
-| `reserved_words.strategy` | string | How to handle reserved words: `quote`, `prefix`, `suffix`, `error`, `rename`, `revert`, `drop`. |
+| `reserved_words.strategy` | string | How to handle reserved words: `quote`, `prefix`, `suffix`, `rename`, `revert`, `drop`, `error`. Default: `quote`. |
 | `reserved_words.preset` | list | Reserved word lists to apply: `ansi`, `tsql`, `dax`, `m`, `powerbi`. |
 
 ### Naming Conventions
 
-Supported values: `snake_case`, `camelCase`, `PascalCase`, `UPPER_SNAKE_CASE`, `none`.
+Supported values: `snake_case`, `camelCase`, `PascalCase`, `UPPER_SNAKE_CASE`, `Title_Snake_Case`, `Title Case`, `lowercase`, `UPPERCASE`, `kebab-case`, `none`.
 
 ```yaml
 naming:
@@ -501,7 +481,7 @@ naming:
   exclude: ["_*"]  # Skip columns starting with underscore
   on_collision: suffix
   reserved_words:
-    strategy: suffix
+    strategy: quote
     preset: [ansi, tsql, dax]
 ```
 
@@ -525,7 +505,7 @@ Data quality checks executed after transformation, before or during write. If a 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `type` | string | — | Assertion type. Required. |
-| `severity` | string | `error` | `error` (abort) or `warn` (log and continue). |
+| `severity` | string | `warn` | `info`, `warn`, `error`, or `fatal`. `error` aborts the thread; `warn` logs and continues. |
 | `columns` | list | — | Target columns (for `column_not_null`, `unique`). |
 | `min` | int | — | Minimum row count (for `row_count`). |
 | `max` | int | — | Maximum row count (for `row_count`). |
@@ -570,7 +550,7 @@ Secondary outputs written alongside the primary target. Useful for archiving, do
 | `name` | string | Export identifier. Required. |
 | `type` | string | Output format: `parquet`, `csv`, `json`, `delta`, `orc`. Required. |
 | `path` | string | Output path. Required. |
-| `mode` | string | Write mode: `overwrite` or `append`. Default: `overwrite`. |
+| `mode` | string | Write mode: `overwrite`. Default: `overwrite`. |
 | `on_failure` | string | `warn` (log and continue) or `abort` (fail thread). Default: `warn`. |
 
 ```yaml
@@ -617,9 +597,9 @@ failure:
 
 ---
 
-## dimension
+## dimension (under target)
 
-Configuration for dimension targets — SCD Type 1, Type 2, and system members.
+Configuration for dimension targets — SCD Type 1, Type 2, and system members. This block is nested under `target`.
 
 ### Dimension Parameters
 
@@ -627,27 +607,29 @@ Configuration for dimension targets — SCD Type 1, Type 2, and system members.
 |-----------|------|-------------|
 | `business_key` | list | Natural key columns identifying a dimension member. |
 | `surrogate_key` | object | Surrogate key generation configuration. |
-| `surrogate_key.name` | string | Output column name for the surrogate key. |
+| `surrogate_key.name` | string | Output column name for the surrogate key. Required. |
 | `surrogate_key.algorithm` | string | Hash algorithm (e.g., `sha256`). |
 | `surrogate_key.columns` | list | Columns used to compute the surrogate key. |
+| `surrogate_key.output` | string | Output format for the generated key. |
 | `track_history` | boolean | Enable SCD Type 2 versioning. |
 | `change_detection` | object | Defines Type 1 and Type 2 attribute groups. |
 | `system_members` | list | Pre-seeded rows (e.g., Unknown, Not Applicable). |
 
 ### Change Detection
 
+`change_detection` is a named map of change detection groups. Each group is a `ChangeDetectionGroupConfig` with the following properties:
+
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `type1_attrs.columns` | list | Columns that overwrite in place on change. |
-| `type1_attrs.on_change` | string | Always `overwrite`. |
-| `type2_attrs.columns` | list | Columns that create new versions on change. |
-| `type2_attrs.on_change` | string | Always `version`. |
+| `columns` | list or `"auto"` | Columns in this change detection group. Use `"auto"` to auto-detect. |
+| `on_change` | string | Action on change: `version` (create new row), `overwrite` (update in place), or `static` (never changes). |
 
 ### System Members
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `sk` | any | Surrogate key value for the system member. |
+| `sk` | integer | Surrogate key value for the system member. Must be negative. |
+| `code` | string | Short business code identifying the member (e.g., `UNKNOWN`). Required. |
 | `label` | string | Description label. |
 
 ### Example — SCD Type 2 Dimension
@@ -670,6 +652,30 @@ steps:
 
 target:
   alias: curated.dim_customer
+  dimension:
+    business_key: [customer_id]
+    surrogate_key:
+      name: sk_customer
+      algorithm: sha256
+      columns: [customer_id]
+    track_history: true
+    change_detection:
+      overwrite_group:
+        columns: [email, phone]
+        on_change: overwrite
+      versioned_group:
+        columns: [address, city, state, zip_code]
+        on_change: version
+    system_members:
+      - sk: -1
+        code: "UNKNOWN"
+        label: "Unknown"
+      - sk: -2
+        code: "NA"
+        label: "Not Applicable"
+      - sk: -3
+        code: "UNAVAIL"
+        label: "Not Available"
 
 keys:
   business_key: [customer_id]
@@ -688,28 +694,6 @@ write:
   soft_delete_value: true
   soft_delete_active_value: false
 
-dimension:
-  business_key: [customer_id]
-  surrogate_key:
-    name: sk_customer
-    algorithm: sha256
-    columns: [customer_id]
-  track_history: true
-  change_detection:
-    type1_attrs:
-      columns: [email, phone]
-      on_change: overwrite
-    type2_attrs:
-      columns: [address, city, state, zip_code]
-      on_change: version
-  system_members:
-    - sk: "-1"
-      label: "Unknown"
-    - sk: "-2"
-      label: "Not Applicable"
-    - sk: "-3"
-      label: "Not Available"
-
 assertions:
   - type: column_not_null
     columns: [customer_id, sk_customer]
@@ -721,9 +705,9 @@ assertions:
 
 ---
 
-## fact
+## fact (under target)
 
-Configuration for fact targets — foreign key references and sentinel values.
+Configuration for fact targets — foreign key references and sentinel values. This block is nested under `target`.
 
 ### Fact Parameters
 
@@ -749,17 +733,21 @@ steps:
   - filter:
       expr: "order_id IS NOT NULL"
   - resolve:
-      source: dim_customer
-      on:
+      name: sk_customer
+      lookup: dim_customer
+      match:
         customer_id: customer_id
-      select: [sk_customer]
-      sentinel: -1
+      pk: sk_customer
+      on_invalid: -4
+      on_unknown: -1
   - resolve:
-      source: dim_product
-      on:
+      name: sk_product
+      lookup: dim_product
+      match:
         product_id: product_id
-      select: [sk_product]
-      sentinel: -1
+      pk: sk_product
+      on_invalid: -4
+      on_unknown: -1
   - derive:
       columns:
         order_amount_usd: "quantity * unit_price * exchange_rate"
@@ -767,6 +755,11 @@ steps:
 target:
   alias: curated.fact_orders
   partition_by: [order_year]
+  fact:
+    foreign_keys: [sk_customer, sk_product, sk_date]
+    sentinel_values:
+      invalid: -4
+      missing: -1
 
 keys:
   business_key: [order_id]
@@ -777,12 +770,6 @@ write:
   on_match: update
   on_no_match_target: insert
   on_no_match_source: ignore
-
-fact:
-  foreign_keys: [sk_customer, sk_product, sk_date]
-  sentinel_values:
-    invalid: -4
-    missing: -1
 
 assertions:
   - type: column_not_null
@@ -854,11 +841,13 @@ steps:
       on: "valid_sales.store_id = stores.store_id"
       include: [store_name, region, district]
   - resolve:
-      source: dim_customer
-      on:
+      name: sk_customer
+      lookup: dim_customer
+      match:
         customer_id: customer_id
-      select: [sk_customer]
-      sentinel: -1
+      pk: sk_customer
+      on_invalid: -4
+      on_unknown: -1
   - derive:
       columns:
         net_amount: "amount - COALESCE(discount, 0)"
@@ -879,6 +868,11 @@ steps:
 target:
   alias: curated.fact_sales
   partition_by: [sale_year, sale_month]
+  fact:
+    foreign_keys: [sk_customer, sk_store, sk_date]
+    sentinel_values:
+      invalid: -4
+      missing: -1
 
 keys:
   business_key: [transaction_id]
@@ -886,17 +880,6 @@ keys:
     name: _row_hash
     columns: [store_id, customer_id, amount, discount]
     algorithm: sha256
-
-mapping:
-  amount:
-    expr: "ROUND(amount, 2)"
-    type: "decimal(18,2)"
-  net_amount:
-    expr: "ROUND(net_amount, 2)"
-    type: "decimal(18,2)"
-  discount:
-    default: 0.00
-    type: "decimal(18,2)"
 
 write:
   mode: merge
@@ -917,7 +900,7 @@ execution:
 naming:
   columns: snake_case
   reserved_words:
-    strategy: suffix
+    strategy: quote
     preset: [ansi, tsql]
 
 assertions:
@@ -940,12 +923,6 @@ exports:
 
 failure:
   on_failure: abort_weave
-
-fact:
-  foreign_keys: [sk_customer, sk_store, sk_date]
-  sentinel_values:
-    invalid: -4
-    missing: -1
 
 audit_templates:
   standard:

@@ -49,10 +49,11 @@ steps:
 
   # Normalize string values
   - string_ops:
-      columns:
-        first_name: trim
-        last_name: trim
-        email: [trim, lower]
+      columns: [first_name, last_name, email]
+      expr: "trim({col})"
+  - string_ops:
+      columns: [email]
+      expr: "lower({col})"
 
   # Derive standardized columns
   - derive:
@@ -94,6 +95,8 @@ target:
   table: customers
   schema: cleansed
   audit_template: silver_lineage
+  naming:
+    columns: snake_case
 
 keys:
   business_key: [customer_id]
@@ -119,9 +122,6 @@ load:
   mode: incremental_watermark
   watermark_column: last_modified
   watermark_type: timestamp
-
-naming:
-  columns: snake_case
 
 validations:
   - name: customer_id_not_null
@@ -232,6 +232,8 @@ target:
   table: orders
   schema: cleansed
   audit_template: silver_lineage
+  naming:
+    columns: snake_case
 
 keys:
   business_key: [order_id]
@@ -254,9 +256,6 @@ load:
   mode: incremental_watermark
   watermark_column: modified_at
   watermark_type: timestamp
-
-naming:
-  columns: snake_case
 
 validations:
   - name: order_id_not_null
@@ -318,10 +317,11 @@ steps:
         modified_at: "timestamp"
 
   - string_ops:
-      columns:
-        product_name: trim
-        category: [trim, upper]
-        subcategory: [trim, upper]
+      columns: [product_name, category, subcategory]
+      expr: "trim({col})"
+  - string_ops:
+      columns: [category, subcategory]
+      expr: "upper({col})"
 
   - derive:
       columns:
@@ -356,6 +356,8 @@ target:
   table: products
   schema: cleansed
   audit_template: silver_lineage
+  naming:
+    columns: snake_case
 
 keys:
   business_key: [product_id]
@@ -381,9 +383,6 @@ load:
   mode: incremental_watermark
   watermark_column: modified_at
   watermark_type: timestamp
-
-naming:
-  columns: snake_case
 
 validations:
   - name: product_id_not_null

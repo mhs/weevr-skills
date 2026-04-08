@@ -80,12 +80,17 @@ At runtime, weevr automatically injects `${fabric.*}` variables from the active 
 ### Usage in Config
 
 ```yaml
-# In a thread or weave YAML file
-source:
-  type: lakehouse
-  workspace: ${fabric.workspace_id}
-  lakehouse: ${fabric.lakehouse_id}
-  table: raw_customers
+# In a thread or weave YAML file — define connections, then reference by name
+connections:
+  my_lh:
+    type: onelake
+    workspace: ${fabric.workspace_id}
+    lakehouse: ${fabric.lakehouse_id}
+
+sources:
+  - alias: raw_customers
+    connection: my_lh
+    table: raw_customers
 ```
 
 ### How It Works
@@ -97,11 +102,16 @@ weevr reads these values from the Spark session's runtime configuration, which F
 Fabric variables and user-provided parameters can be used together:
 
 ```yaml
-source:
-  type: lakehouse
-  workspace: ${fabric.workspace_id}
-  lakehouse: ${fabric.lakehouse_id}
-  table: raw_customers_${param.env}
+connections:
+  my_lh:
+    type: onelake
+    workspace: ${fabric.workspace_id}
+    lakehouse: ${fabric.lakehouse_id}
+
+sources:
+  - alias: raw_customers
+    connection: my_lh
+    table: raw_customers_${param.env}
 ```
 
 ```python
@@ -129,16 +139,23 @@ Pipelines can reference tables in different lakehouses using workspace and lakeh
 
 ```yaml
 # Thread reads from one lakehouse, writes to another
-source:
-  type: lakehouse
-  workspace: ${fabric.workspace_id}
-  lakehouse: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"  # Source lakehouse
-  table: raw_data
+connections:
+  source_lh:
+    type: onelake
+    workspace: ${fabric.workspace_id}
+    lakehouse: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"  # Source lakehouse
+  target_lh:
+    type: onelake
+    workspace: ${fabric.workspace_id}
+    lakehouse: ${fabric.lakehouse_id}  # Default lakehouse
+
+sources:
+  - alias: raw_data
+    connection: source_lh
+    table: raw_data
 
 target:
-  type: lakehouse
-  workspace: ${fabric.workspace_id}
-  lakehouse: ${fabric.lakehouse_id}  # Default lakehouse
+  connection: target_lh
   table: processed_data
 ```
 
@@ -147,11 +164,16 @@ target:
 For reading from lakehouses in different workspaces, specify both workspace and lakehouse GUIDs:
 
 ```yaml
-source:
-  type: lakehouse
-  workspace: "11111111-2222-3333-4444-555555555555"  # Remote workspace
-  lakehouse: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"  # Remote lakehouse
-  table: shared_reference_data
+connections:
+  remote_lh:
+    type: onelake
+    workspace: "11111111-2222-3333-4444-555555555555"  # Remote workspace
+    lakehouse: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"  # Remote lakehouse
+
+sources:
+  - alias: shared_reference_data
+    connection: remote_lh
+    table: shared_reference_data
 ```
 
 **Note:** The Fabric identity running the notebook must have read access to the remote workspace and lakehouse.

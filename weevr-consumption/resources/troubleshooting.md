@@ -121,14 +121,14 @@ Common errors, their causes, and solutions when running weevr pipelines.
 
 **Error:** `Circular dependency detected: <thread_a> -> <thread_b> -> ... -> <thread_a>`
 
-**Cause:** Threads have circular `depends_on` references, making execution order impossible to resolve.
+**Cause:** Threads have circular `dependencies` references, making execution order impossible to resolve.
 
 **Solutions:**
 1. Run `plan` mode to see the dependency graph:
    ```python
    result = ctx.run("pipeline.loom", mode="plan")
    ```
-2. Review the `depends_on` fields in the weave YAML.
+2. Review the `dependencies` fields in the weave YAML.
 3. Break the cycle by:
    - Removing an unnecessary dependency.
    - Splitting the pipeline into multiple looms (run sequentially).

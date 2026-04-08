@@ -36,10 +36,9 @@ The `threads` list declares all threads in the weave. Each entry is either an ex
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
+| `name` | string | Thread name. Required for inline definitions; derived from filename stem for external references. |
 | `ref` | string | Path to an external `.thread` file. Required (unless inline). |
-| `as` | string | Alias for the thread instance. Enables reuse of the same `.thread` file with different params. |
-| `params` | object | Parameter values passed to the thread. Overrides weave-level and loom-level params. |
-| `dependencies` | list | List of thread names/aliases this thread depends on. Controls execution order. |
+| `dependencies` | list | List of thread names this thread depends on. Controls execution order. |
 | `condition` | object | Conditional execution. |
 | `condition.when` | string | Spark SQL expression or built-in function. Thread runs only if truthy. |
 
@@ -54,27 +53,11 @@ threads:
   - ref: threads/load_dim_product.thread
     dependencies: []
 
-  # Thread with parameters
+  # Thread with dependencies
   - ref: threads/load_fact_orders.thread
-    params:
-      source_schema: raw
-      target_schema: curated
     dependencies:
       - load_dim_customer
       - load_dim_product
-
-  # Template reuse — same .thread file, different params
-  - ref: templates/load_region.thread
-    as: load_region_us
-    params:
-      region_code: "US"
-      source_table: us_regional_data
-
-  - ref: templates/load_region.thread
-    as: load_region_eu
-    params:
-      region_code: "EU"
-      source_table: eu_regional_data
 
   # Conditional execution
   - ref: threads/load_snapshot.thread
@@ -210,7 +193,7 @@ Shared lookup datasets available to all threads in the weave. Threads reference 
 |-----------|------|-------------|
 | `source` | object | Source definition (same as thread source). Required. |
 | `materialize` | boolean | Cache the lookup in memory. Default: `false`. |
-| `strategy` | string | Join strategy: `broadcast` or `shuffle`. Default: engine-determined. |
+| `strategy` | string | Join strategy: `broadcast` or `cache`. Default: engine-determined. |
 | `key` | list | Key columns for lookup matching. |
 | `values` | list | Value columns to return from the lookup. |
 | `filter` | string | Spark SQL filter applied to the lookup before use. |
@@ -253,7 +236,7 @@ lookups:
     key: [product_id]
     values: [category, sub_category, department]
     materialize: false
-    strategy: shuffle
+    strategy: cache
 ```
 
 Threads reference lookups:
@@ -268,11 +251,11 @@ sources:
 # Or in a resolve step
 steps:
   - resolve:
-      source: currency_rates  # lookup name
-      on:
+      lookup: currency_rates
+      match:
         currency_code: transaction_currency
-      select: [exchange_rate]
-      sentinel: 1.0
+      include: [exchange_rate]
+      on_unknown: 1.0
 ```
 
 ---
@@ -288,7 +271,7 @@ Shared column mapping/rename sets. Useful for standardizing column names across 
 | `source` | object | Where to load the mapping from. |
 | `source.type` | string | `yaml` (from a YAML mapping file). |
 | `source.path` | string | Path to the mapping file. |
-| `on_unmapped` | string | Action for source columns not in the mapping: `pass_through` or `drop`. Default: `pass_through`. |
+| `on_unmapped` | string | Action for source columns not in the mapping: `pass_through` or `error`. Default: `pass_through`. |
 | `on_extra` | string | Action for mapping entries not found in source: `ignore` or `error`. Default: `ignore`. |
 
 ### Examples
@@ -306,7 +289,7 @@ column_sets:
     source:
       type: yaml
       path: mappings/strict_column_map.yaml
-    on_unmapped: drop
+    on_unmapped: error
     on_extra: error
 ```
 
@@ -373,10 +356,10 @@ Hooks executed **before** any threads run. Use for data freshness checks, variab
 | Check | Description | Additional Parameters |
 |-------|-------------|----------------------|
 | `source_freshness` | Verify a source has been updated recently. | `source`, `max_age` (e.g., `"24h"`, `"7d"`). |
-| `row_count` | Verify a table has rows. | `target`, `min` (optional). |
+| `row_count` | Verify a table has rows. | `target`, `min_count` (optional). |
 | `row_count_delta` | Verify row count hasn't decreased beyond threshold. | `target`, `max_decrease_pct`. |
-| `schema_match` | Verify source schema matches expected. | `source`, `warp` (path to `.warp` file). |
-| `custom_sql` | Run a SQL expression and check it returns true. | `sql`. |
+| `table_exists` | Verify a table exists before proceeding. | `target`. |
+| `expression` | Run a SQL expression and check it returns true. | `sql`. |
 
 ```yaml
 pre_steps:
@@ -391,19 +374,18 @@ pre_steps:
   - type: quality_gate
     check: row_count
     target: raw.customers
-    min: 1
+    min_count: 1
     on_failure: abort
 
-  # Schema validation
+  # Verify target table exists
   - type: quality_gate
-    check: schema_match
-    source: raw_orders
-    warp: warps/raw_orders.warp
+    check: table_exists
+    target: curated.dim_customer
     on_failure: warn
 
-  # Custom SQL check
+  # Custom expression check
   - type: quality_gate
-    check: custom_sql
+    check: expression
     sql: "SELECT CASE WHEN max(updated_at) > current_date() - INTERVAL 1 DAY THEN true ELSE false END FROM raw.orders"
     on_failure: abort
 ```
@@ -432,7 +414,7 @@ pre_steps:
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `message` | string | Log message (supports variable interpolation). |
-| `level` | string | Log level: `info`, `warn`, `error`, `debug`. |
+| `level` | string | Log level: `info`, `warn`, `error`. |
 
 ```yaml
 pre_steps:
@@ -462,7 +444,7 @@ post_steps:
   - type: quality_gate
     check: row_count
     target: curated.fact_orders
-    min: 1
+    min_count: 1
     on_failure: abort
 
   # Log completion
@@ -476,7 +458,7 @@ post_steps:
 
   # Custom validation
   - type: quality_gate
-    check: custom_sql
+    check: expression
     sql: "SELECT CASE WHEN count(*) = count(DISTINCT order_id) THEN true ELSE false END FROM curated.fact_orders"
     on_failure: warn
 ```
@@ -706,7 +688,7 @@ post_steps:
   - type: quality_gate
     check: row_count
     target: curated.dim_customer
-    min: 1
+    min_count: 1
     on_failure: abort
 
   - type: log_message

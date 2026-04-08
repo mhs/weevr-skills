@@ -52,6 +52,32 @@ target:
   table: dim_customer
   schema: analytics
   audit_template: gold_lineage
+  dimension:
+    business_key: [customer_id]
+    surrogate_key:
+      name: pk_customer
+      algorithm: sha256
+      columns: [customer_id]
+    track_history: true
+    change_detection:
+      overwrite_attrs:
+        columns: [email, phone]
+        on_change: overwrite
+      versioned_attrs:
+        columns: [credit_limit, customer_status, first_name, last_name]
+        on_change: version
+    system_members:
+      - sk: -1
+        code: "UNKNOWN"
+        label: "Unknown"
+      - sk: -2
+        code: "NOT_APPLICABLE"
+        label: "Not Applicable"
+      - sk: -3
+        code: "NOT_AVAILABLE"
+        label: "Not Available"
+  naming:
+    columns: snake_case
 
 keys:
   business_key: [customer_id]
@@ -77,31 +103,6 @@ load:
   mode: incremental_watermark
   watermark_column: _cleansed_at
   watermark_type: timestamp
-
-dimension:
-  business_key: [customer_id]
-  surrogate_key:
-    name: pk_customer
-    algorithm: sha256
-    columns: [customer_id]
-  track_history: true
-  change_detection:
-    type1_attrs:
-      columns: [email, phone]
-      on_change: overwrite
-    type2_attrs:
-      columns: [credit_limit, customer_status, first_name, last_name]
-      on_change: version
-  system_members:
-    - sk: "-1"
-      label: "Unknown"
-    - sk: "-2"
-      label: "Not Applicable"
-    - sk: "-3"
-      label: "Not Available"
-
-naming:
-  columns: snake_case
 
 validations:
   - name: customer_id_not_null
@@ -165,6 +166,26 @@ target:
   table: dim_product
   schema: analytics
   audit_template: gold_lineage
+  dimension:
+    business_key: [product_id]
+    surrogate_key:
+      name: pk_product
+      algorithm: sha256
+      columns: [product_id]
+    track_history: false
+    change_detection:
+      overwrite_attrs:
+        columns: [product_name, category, subcategory, unit_cost, list_price, is_active, launch_date]
+        on_change: overwrite
+    system_members:
+      - sk: -1
+        code: "UNKNOWN"
+        label: "Unknown"
+      - sk: -2
+        code: "NOT_APPLICABLE"
+        label: "Not Applicable"
+  naming:
+    columns: snake_case
 
 keys:
   business_key: [product_id]
@@ -190,26 +211,6 @@ load:
   mode: incremental_watermark
   watermark_column: _cleansed_at
   watermark_type: timestamp
-
-dimension:
-  business_key: [product_id]
-  surrogate_key:
-    name: pk_product
-    algorithm: sha256
-    columns: [product_id]
-  track_history: false
-  change_detection:
-    type1_attrs:
-      columns: [product_name, category, subcategory, unit_cost, list_price, is_active, launch_date]
-      on_change: overwrite
-  system_members:
-    - sk: "-1"
-      label: "Unknown"
-    - sk: "-2"
-      label: "Not Applicable"
-
-naming:
-  columns: snake_case
 
 validations:
   - name: product_id_not_null
@@ -285,12 +286,11 @@ target:
   table: dim_date
   schema: analytics
   audit_template: gold_lineage
+  naming:
+    columns: snake_case
 
 write:
   mode: overwrite
-
-naming:
-  columns: snake_case
 
 execution:
   log_level: standard
@@ -326,7 +326,8 @@ steps:
   - resolve:
       name: pk_customer
       lookup: dim_customer
-      match: customer_id
+      match:
+        customer_id: customer_id
       pk: pk_customer
       on_invalid: -4
       on_unknown: -1
@@ -335,7 +336,8 @@ steps:
   - resolve:
       name: pk_product
       lookup: dim_product
-      match: product_id
+      match:
+        product_id: product_id
       pk: pk_product
       on_invalid: -4
       on_unknown: -1
@@ -383,6 +385,13 @@ target:
   schema: analytics
   partition_by: [order_date]
   audit_template: gold_lineage
+  fact:
+    foreign_keys: [pk_customer, pk_product, pk_date]
+    sentinel_values:
+      invalid: -4
+      missing: -1
+  naming:
+    columns: snake_case
 
 keys:
   business_key: [order_id]
@@ -406,15 +415,6 @@ load:
   watermark_column: _cleansed_at
   watermark_type: timestamp
 
-fact:
-  foreign_keys: [pk_customer, pk_product, pk_date]
-  sentinel_values:
-    invalid: -4
-    missing: -1
-
-naming:
-  columns: snake_case
-
 validations:
   - name: order_id_not_null
     rule: "order_id IS NOT NULL"
@@ -436,10 +436,11 @@ assertions:
   - type: fk_sentinel_rate
     columns: [pk_customer, pk_product]
     sentinels:
-      invalid: -4
-      unknown: -1
+      invalid:
+        value: -4
+      unknown:
+        value: -1
     max_rate: 0.05
-    message: "FK unresolved rate exceeded 5%"
 
 execution:
   log_level: standard
@@ -493,6 +494,8 @@ target:
   schema: analytics
   partition_by: [order_date]
   audit_template: gold_lineage
+  naming:
+    columns: snake_case
 
 keys:
   business_key: [order_date, pk_customer]
@@ -503,9 +506,6 @@ write:
   on_match: update
   on_no_match_target: insert
   on_no_match_source: ignore
-
-naming:
-  columns: snake_case
 
 assertions:
   - type: row_count

@@ -140,7 +140,7 @@ Parameters declared at the loom level. These are the outermost parameter definit
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `name` | string | Parameter name. Referenced as `${param.<name>}`. |
-| `type` | string | Data type: `string`, `int`, `boolean`, `date`, `timestamp`. |
+| `type` | string | Data type: `string`, `int`, `bool`, `date`, `timestamp`. |
 | `required` | boolean | Whether the parameter must be supplied at runtime. Default: `false`. |
 | `default` | any | Default value if not supplied. |
 
@@ -163,7 +163,7 @@ params:
 
   full_refresh:
     name: full_refresh
-    type: boolean
+    type: bool
     required: false
     default: false
 
@@ -303,7 +303,7 @@ pre_steps:
     set_var: pipeline_start
 
   - type: quality_gate
-    check: custom_sql
+    check: expression
     sql: "SELECT CASE WHEN count(*) > 0 THEN true ELSE false END FROM raw.orders"
     on_failure: abort
 ```
@@ -323,7 +323,7 @@ post_steps:
   - type: quality_gate
     check: row_count
     target: curated.fact_orders
-    min: 1
+    min_count: 1
     on_failure: warn
 
   - type: sql_statement
@@ -442,12 +442,12 @@ params:
     required: true
   build_aggregates:
     name: build_aggregates
-    type: boolean
+    type: bool
     required: false
     default: true
   publish_gold:
     name: publish_gold
-    type: boolean
+    type: bool
     required: false
     default: false
 
@@ -501,7 +501,7 @@ post_steps:
   - type: quality_gate
     check: row_count
     target: curated.fact_orders
-    min: 1
+    min_count: 1
     on_failure: warn
   - type: log_message
     message: "Loom completed. Started: ${var.pipeline_start}, Finished: ${run.timestamp}"
